@@ -1,7 +1,14 @@
 # notificator-go — Go SDK для Notificator
 
-Официальный SDK [Notificator](https://notificator.org) для Go: отправка сообщений WhatsApp через API,
-состояние номера, QR для привязки и проверка подписи вебхуков.
+Notificator — сервис, через который бизнес отправляет сообщения **WhatsApp** и **Telegram** со своего номера или
+аккаунта по HTTP API и получает ответы вебхуками. Этот пакет — официальный SDK Notificator для Go: отправка
+текстовых сообщений, проверка номера, состояние подключения, QR для привязки и проверка подписи вебхуков.
+Попробовать можно без оплаты, в [тестовом режиме](#тестовый-режим).
+
+*Go SDK for [Notificator](https://notificator.org): send WhatsApp and Telegram messages over an HTTP API and verify
+webhook signatures. The documentation is in Russian.*
+
+Notificator использует Telegram API и не связан с Telegram.
 
 - Go 1.21+.
 - Ноль зависимостей: только стандартная библиотека.
@@ -14,6 +21,80 @@ go get github.com/notificator-org/notificator-go
 
 ```go
 import notificator "github.com/notificator-org/notificator-go"
+```
+
+## Быстрый старт
+
+1. В [кабинете](https://home.notificator.org) создайте подключение — WhatsApp или Telegram — и отсканируйте QR.
+2. Возьмите у подключения ID и API-токен и положите в переменные окружения `NOTIFICATOR_ID_INSTANCE` и
+   `NOTIFICATOR_API_TOKEN`. Токен не пишите в код.
+
+Мессенджер задаётся подключением: код один и тот же, отличаются только ID, токен и то, кому можно написать.
+
+### WhatsApp
+
+```go
+// main.go — запуск: go run .
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"strconv"
+
+	notificator "github.com/notificator-org/notificator-go"
+)
+
+func main() {
+	id, _ := strconv.ParseInt(os.Getenv("NOTIFICATOR_ID_INSTANCE"), 10, 64) // подключение WhatsApp
+	client, err := notificator.New(notificator.Config{
+		APIURL:     os.Getenv("NOTIFICATOR_API_URL"), // можно не задавать
+		IDInstance: id,
+		APIToken:   os.Getenv("NOTIFICATOR_API_TOKEN"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := client.SendMessage(context.Background(), "+996 555 123-456", "Здравствуйте! Ваш заказ готов.")
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Println("Отправлено:", res.IDMessage)
+}
+```
+
+### Telegram
+
+```go
+// main.go — запуск: go run .
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"strconv"
+
+	notificator "github.com/notificator-org/notificator-go"
+)
+
+func main() {
+	id, _ := strconv.ParseInt(os.Getenv("NOTIFICATOR_ID_INSTANCE"), 10, 64) // подключение Telegram
+	client, err := notificator.New(notificator.Config{
+		APIURL:     os.Getenv("NOTIFICATOR_API_URL"), // можно не задавать
+		IDInstance: id,
+		APIToken:   os.Getenv("NOTIFICATOR_API_TOKEN"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := client.SendMessage(context.Background(), "+996 555 123-456", "Здравствуйте! Ваш заказ готов.") // после оплаты можно и по нику: "@aibek_shop"
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Println("Отправлено:", res.IDMessage)
+}
 ```
 
 ## Настройка
@@ -56,7 +137,49 @@ log.Println(res.IDMessage)
 `996555123456@c.us`. SDK сам приводит его к формату сервера; неверный номер (меньше 8 или больше 15 цифр, буквы)
 — ошибка `invalid_phone` ещё до запроса. Текст — от 1 до 20 000 символов.
 
-Без оплаты отправка и проверка номера работают в [тестовом режиме](#тестовый-режим) — с ограничениями; после оплаты ограничений нет.
+Проверить номер заранее, без запроса: `notificator.ToDigits(phone)` вернёт только цифры, `notificator.ToChatID(to)` — готовый `chatId`; неверный номер — `invalid_phone`.
+
+Без оплаты отправка и проверка номера работают в [тестовом режиме](#тестовый-режим) — с ограничениями. Оплата снимает только ограничения тестового режима; общие ограничения отправки остаются (см. [Ошибки](#ошибки) и [Telegram](#telegram)).
+
+## Telegram
+
+Подключение Telegram создаётся в кабинете (QR и, если он включён, облачный пароль). Методы, адрес API и формат
+вебхуков те же, что у WhatsApp: один клиент SDK — одно подключение, канал задан самим подключением.
+Notificator использует Telegram API и не связан с Telegram.
+
+```go
+// Клиент тот же — с IDInstance и токеном подключения Telegram.
+acc, err := client.CheckAccount(ctx, "+996 555 123-456") // acc.Exists
+
+_, err = client.SendMessage(ctx, "+996 555 123-456", "Здравствуйте!") // по номеру
+_, err = client.SendMessage(ctx, "@aibek_shop", "Здравствуйте!")      // по нику
+
+// Ответ на входящее — внутри обработчика вебхука, после проверки подписи
+// (head — разобранный Webhook, ev — IncomingMessageWebhook):
+if head.InstanceData.TypeInstance == notificator.InstanceTelegram {
+	_, err = client.SendMessage(ctx, ev.SenderData.ChatID, "Получили, скоро ответим") // "123456789@tg"
+}
+```
+
+| | WhatsApp | Telegram |
+|---|---|---|
+| Получатель в `SendMessage` | номер, `…@c.us` | номер, `…@c.us`, `@username`, `<id>@tg` |
+| `CheckAccount` (только номер) | работает | работает; `exists: false` и у тех, кто скрыл номер |
+| `CheckWhatsapp` | работает | `unsupported_channel` |
+| Длина текста | до 20 000 символов | обычно до 4096, длиннее — `message_too_long` |
+| Статусы исходящего | `delivered`, `read` | только `read` |
+| `typeInstance` в вебхуке | `whatsapp` | `telegram` |
+| `chatId` входящего | `<номер>@c.us` | `<id>@tg` |
+| QR в `GetQr` | обновляется примерно каждые 20 с | примерно каждые 30 с; если нужен облачный пароль — `type: "error"`, ввести его можно в кабинете |
+
+- `IDMessage` у Telegram уникален **только внутри подключения** — храните его вместе с ID подключения.
+- `<id>@tg` работает для тех, кому вы уже отправляли через API, и для написавших первыми после последнего запуска
+  сервера; иначе — `chat_unknown`.
+- В тестовом режиме на `@username` и `<id>@tg` отправлять нельзя (`test_recipients_limit`): только по номеру.
+- Ограничения Telegram действуют и после оплаты, на каждое подключение: 1 сообщение в 3 с и 60 поисков номера или
+  ника в час (`too_many_requests`), 30 новых получателей в сутки по Бишкеку (`new_recipients_limit`). Если сам
+  Telegram ограничил аккаунт — пауза 24 часа (`sending_paused`). У этих ошибок заполнен `RetryAfter`.
+- Передаются только личные чаты с людьми: группы, каналы и боты не поддерживаются.
 
 ## Состояние номера и привязка
 
@@ -78,7 +201,8 @@ _, err = client.Logout(ctx)                              // отвязать н�
 | `GetState(ctx)` | состояние номера | работает |
 | `GetQr(ctx)` | QR для привязки (обновляется примерно каждые 20 с) | работает |
 | `Logout(ctx)` | отвязать номер | работает |
-| `CheckWhatsapp(ctx, phone)` | есть ли номер в WhatsApp | тестовый режим |
+| `CheckAccount(ctx, phone)` | есть ли номер в мессенджере подключения | тестовый режим |
+| `CheckWhatsapp(ctx, phone)` | есть ли номер в WhatsApp (только WhatsApp) | тестовый режим |
 | `SendMessage(ctx, to, text)` | отправить текст | тестовый режим |
 
 ## Вебхуки
@@ -128,15 +252,16 @@ http.HandleFunc("/notificator/webhook", func(w http.ResponseWriter, r *http.Requ
 | Правило | Значение | Ошибка |
 |---|---|---|
 | Получатели | первые **3** разных номера, на которые сообщение **ушло**, закрепляются; на другие — нельзя | `403 test_recipients_limit` |
-| Интервал | не чаще **1 запроса в 15 с** — `SendMessage` и `CheckWhatsapp` вместе | `429 test_rate_limit` |
+| Интервал | не чаще **1 запроса в 15 с** — `SendMessage`, `CheckAccount` и `CheckWhatsapp` вместе | `429 test_rate_limit` |
 | В сутки | не больше **100** запросов (сутки по Бишкеку) | `429 test_daily_limit` |
 
-- Номер закрепляется только после успешной отправки: `not_on_whatsapp`, `send_failed` и другие ошибки места не занимают.
+- Номер закрепляется только после успешной отправки: `not_on_whatsapp`, `not_on_telegram`, `send_failed` и другие ошибки места не занимают.
 - Интервал и суточный предел тратит **любая попытка**, дошедшая до сервера, — в том числе отказ
-  `test_recipients_limit` и ошибки WhatsApp. Неверный номер и пустой текст SDK отклоняет до запроса — они не тратятся.
-- `CheckWhatsapp` номера не закрепляет, но входит в интервал и предел.
-- Закреплённые номера не меняются (сбросить может только поддержка). После оплаты ограничений нет; подписка
-  закончилась — снова тестовый режим с теми же номерами.
+  `test_recipients_limit` и ошибки мессенджера. Неверный номер и пустой текст SDK отклоняет до запроса — они не тратятся.
+- `CheckAccount` и `CheckWhatsapp` номера не закрепляют, но входят в интервал и предел.
+- Закреплённые номера не меняются (сбросить может только поддержка). Оплата снимает только ограничения тестового режима,
+  общие ограничения отправки (`too_many_requests`, `sending_paused`, у Telegram ещё `new_recipients_limit`) остаются.
+  Подписка закончилась — снова тестовый режим с теми же номерами.
 - Тестовое сообщение из кабинета считается по тем же правилам и счётчикам.
 - К сообщениям ничего не добавляется — уходит ровно ваш текст.
 
@@ -186,7 +311,7 @@ if errors.As(err, &e) && e.Code == notificator.CodeNotOnWhatsApp {
 |---|---|---|
 | `unauthorized` | 401 | неверный ID подключения или токен |
 | `account_blocked` | 403 | аккаунт заблокирован — напишите в поддержку |
-| `not_authorized` | 409 | номер не привязан или ещё не подключился |
+| `not_authorized` | 409 | номер или аккаунт не привязан или ещё не подключился |
 | `not_on_whatsapp` | 400 | номера нет в WhatsApp |
 | `invalid_request` | 400 | неверный номер или текст (пустой, длиннее 20 000 символов) |
 | `unsupported_chat` | 400 | отправка в такой чат пока не поддерживается (группы) |
@@ -195,7 +320,14 @@ if errors.As(err, &e) && e.Code == notificator.CodeNotOnWhatsApp {
 | `test_recipients_limit` | 403 | тестовый режим: только 3 закреплённых номера — они в `Recipients` |
 | `test_rate_limit` | 429 | тестовый режим: не чаще 1 запроса в 15 с — повторить через `RetryAfter` секунд |
 | `test_daily_limit` | 429 | тестовый режим: 100 запросов за сутки исчерпаны — `RetryAfter` до полуночи по Бишкеку |
-| `send_failed` | 502 | WhatsApp не принял запрос — можно повторить позже |
+| `not_on_telegram` | 400 | получателя нет в Telegram или он скрыл номер; ник не найден, это бот, группа или канал |
+| `chat_unknown` | 400 | `<id>@tg` неизвестен подключению (см. «Telegram») |
+| `message_too_long` | 400 | текст длиннее предела Telegram |
+| `unsupported_channel` | 400 | метод не для мессенджера этого подключения (`CheckWhatsapp` у Telegram) |
+| `new_recipients_limit` | 429 | Telegram: предел новых получателей за сутки — `RetryAfter` до полуночи по Бишкеку |
+| `sending_paused` | 429 | отправка на паузе: WhatsApp — на 1 час (много номеров без WhatsApp), Telegram — на 24 часа (ограничение аккаунта); ждать `RetryAfter` |
+| `too_many_requests` | 429 | слишком частые запросы — повторить через `RetryAfter` |
+| `send_failed` | 502 | мессенджер не принял запрос — можно повторить позже |
 | `internal` | 500 | ошибка сервера |
 | `invalid_phone` | 0 | неверный номер — запрос не отправлялся |
 | `network_error` | 0 | сеть недоступна |
@@ -231,6 +363,17 @@ func sendWithRetry(ctx context.Context, c *notificator.Client, to, text string) 
 }
 ```
 
+## Чего нет
+
+- Отправляется только текст: файлы, картинки и голосовые не отправляются. У входящих с файлом приходят тип и подпись,
+  сам файл не передаётся.
+- Группы, каналы и боты не поддерживаются — только личные чаты.
+- Нет метода массовой рассылки и отложенной отправки: сообщения уходят по одному и с [ограничениями](#ошибки).
+- Нет истории переписки и опроса входящих: входящие приходят только вебхуком.
+- Подключение создаётся, оплачивается и настраивается (в том числе вебхук) только в кабинете, не через SDK.
+- У Telegram нет статуса «доставлено», только «прочитано».
+- Разбора вебхука одной функцией нет: смотрите `TypeWebhook` и разбирайте тело в нужную структуру.
+
 ## Лицензия
 
 MIT
@@ -240,4 +383,8 @@ MIT
 - Node.js — https://github.com/notificator-org/notificator-node (`npm install notificator-sdk`)
 - Python — https://github.com/notificator-org/notificator-python (`pip install notificator-sdk`)
 - Go — https://github.com/notificator-org/notificator-go (`go get github.com/notificator-org/notificator-go`)
-- Документация API — https://notificator.org/developers/
+- Документация: https://notificator.org/developers/
+  ([API](https://notificator.org/developers/api/), [вебхуки](https://notificator.org/developers/webhooks/),
+  [SDK](https://notificator.org/developers/sdk/))
+- Для ИИ-помощников: [инструкция для ИИ-агента одним файлом](https://notificator.org/notificator-agent.md)
+  ([как ей пользоваться](https://notificator.org/developers/ai-agents/)) и https://notificator.org/llms.txt

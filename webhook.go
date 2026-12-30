@@ -45,11 +45,17 @@ const (
 	TypeTest            = "test"
 )
 
+// Значения InstanceData.TypeInstance.
+const (
+	InstanceWhatsApp = "whatsapp"
+	InstanceTelegram = "telegram"
+)
+
 // InstanceData — подключение, от которого событие.
 type InstanceData struct {
 	IDInstance   int64  `json:"idInstance"`
-	Wid          string `json:"wid"` // номер подключения: «996555000111@c.us»
-	TypeInstance string `json:"typeInstance"`
+	Wid          string `json:"wid"`          // номер подключения: «996555000111@c.us»
+	TypeInstance string `json:"typeInstance"` // InstanceWhatsApp или InstanceTelegram
 }
 
 // IncomingMessageWebhook — входящее сообщение.
@@ -97,7 +103,8 @@ type ExtendedTextMessageData struct {
 	Text string `json:"text"`
 }
 
-// OutgoingMessageStatusWebhook — статус отправленного сообщения: delivered или read.
+// OutgoingMessageStatusWebhook — статус отправленного сообщения: delivered или read
+// (у Telegram — только read).
 type OutgoingMessageStatusWebhook struct {
 	Webhook
 	IDMessage string `json:"idMessage"`

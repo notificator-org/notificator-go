@@ -22,7 +22,7 @@ func ToDigits(phone string) (string, error) {
 	return b.String(), nil
 }
 
-// ToChatID — chatId личного чата «996555123456@c.us». Другой готовый адрес с «@» передаётся серверу как есть.
+// ToChatID — chatId личного чата «996555123456@c.us». Другой адрес с «@» («<id>@tg», «@username») передаётся серверу как есть.
 func ToChatID(to string) (string, error) {
 	s := strings.TrimSpace(to)
 	if strings.Contains(s, "@") && !strings.HasSuffix(s, "@c.us") {

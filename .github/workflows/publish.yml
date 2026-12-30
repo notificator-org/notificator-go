@@ -1,0 +1,25 @@
+# Модуль Go публикуется самим тегом. Здесь только проверки: упавший запуск версию не отзывает.
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: gofmt
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then echo "Не отформатировано: $files"; exit 1; fi
+      - run: go vet ./...
+      - run: go test ./...

@@ -1,5 +1,14 @@
-// Package notificator — официальный SDK Notificator для Go: публичный API подключения
-// (состояние, QR, отвязка, проверка номера, отправка сообщения) и проверка подписи вебхуков.
+// Package notificator — официальный SDK Notificator для Go: отправка сообщений WhatsApp и Telegram
+// по HTTP API и проверка подписи вебхуков.
+//
+// Send WhatsApp and Telegram messages over the Notificator HTTP API and verify webhook signatures.
+//
+// Один [Client] — одно подключение из кабинета; мессенджер задан подключением. Клиент создаётся через [New],
+// сообщение отправляется методом [Client.SendMessage], вебхук проверяется функцией [VerifyWebhook].
+// Notificator использует Telegram API и не связан с Telegram.
+//
+// Документация: https://notificator.org/developers/
+//
 // Только стандартная библиотека, Go 1.21+.
 package notificator
 
@@ -70,7 +79,7 @@ func (secret) GoString() string { return `"***"` }
 //     (invalid_phone, invalid_config, network_error, timeout, invalid_response, http_error);
 //   - Message — описание;
 //   - RetryAfter — через сколько секунд повторить (test_rate_limit, test_daily_limit, instance_create_limit,
-//     too_many_requests); 0 — не указано;
+//     too_many_requests, new_recipients_limit, sending_paused); 0 — не указано;
 //   - Recipients — закреплённые номера тестового режима (test_recipients_limit).
 type Error struct {
 	Status     int
@@ -101,6 +110,17 @@ const (
 	CodeNotAuthorized    = "not_authorized"
 	CodeSendFailed       = "send_failed"
 	CodeInternal         = "internal"
+
+	// Telegram.
+	CodeNotOnTelegram      = "not_on_telegram"      // получателя нет в Telegram или он скрыл номер
+	CodeChatUnknown        = "chat_unknown"         // <id>@tg неизвестен подключению
+	CodeMessageTooLong     = "message_too_long"     // длиннее предела Telegram
+	CodeNewRecipientsLimit = "new_recipients_limit" // 429, RetryAfter — до полуночи по Бишкеку
+	CodeUnsupportedChannel = "unsupported_channel"  // метод не для мессенджера этого подключения
+
+	// Ограничения отправки, оба канала.
+	CodeSendingPaused   = "sending_paused"    // 429, RetryAfter
+	CodeTooManyRequests = "too_many_requests" // 429, RetryAfter
 
 	// Тестовый режим (подключение не оплачено).
 	CodeTestRecipientsLimit = "test_recipients_limit" // 403, номера — в Recipients
@@ -192,7 +212,13 @@ type CheckWhatsappResponse struct {
 	ExistsWhatsapp bool `json:"existsWhatsapp"`
 }
 
-// SendMessageResponse — ответ SendMessage.
+// CheckAccountResponse — ответ CheckAccount.
+type CheckAccountResponse struct {
+	Exists bool `json:"exists"`
+}
+
+// SendMessageResponse — ответ SendMessage. У Telegram IDMessage уникален только внутри подключения:
+// храните вместе с ID подключения.
 type SendMessageResponse struct {
 	IDMessage string `json:"idMessage"`
 }
@@ -215,7 +241,8 @@ func (c *Client) Logout(ctx context.Context) (LogoutResponse, error) {
 	return out, c.do(ctx, http.MethodGet, "logout", nil, &out)
 }
 
-// CheckWhatsapp — есть ли номер в WhatsApp. Номер — в любом виде или chatId «…@c.us». Нужна оплата.
+// CheckWhatsapp — есть ли номер в WhatsApp. Номер — в любом виде или chatId «…@c.us».
+// Только WhatsApp (у Telegram — unsupported_channel). Без оплаты — тестовый режим.
 func (c *Client) CheckWhatsapp(ctx context.Context, phone string) (CheckWhatsappResponse, error) {
 	var out CheckWhatsappResponse
 	digits, err := ToDigits(phone)
@@ -226,8 +253,21 @@ func (c *Client) CheckWhatsapp(ctx context.Context, phone string) (CheckWhatsapp
 	return out, c.do(ctx, http.MethodPost, "checkWhatsapp", map[string]int64{"phoneNumber": n}, &out)
 }
 
-// SendMessage — отправить текст. Получатель — номер в любом виде или chatId «…@c.us».
-// Текст — 1–20 000 символов. Нужна оплата.
+// CheckAccount — есть ли номер в мессенджере подключения (WhatsApp или Telegram). Только номер, не @ник.
+// Без оплаты — тестовый режим.
+func (c *Client) CheckAccount(ctx context.Context, phone string) (CheckAccountResponse, error) {
+	var out CheckAccountResponse
+	digits, err := ToDigits(phone)
+	if err != nil {
+		return out, err
+	}
+	n, _ := strconv.ParseInt(digits, 10, 64) // 15 цифр помещаются в int64
+	return out, c.do(ctx, http.MethodPost, "checkAccount", map[string]int64{"phoneNumber": n}, &out)
+}
+
+// SendMessage — отправить текст. Получатель — номер в любом виде или chatId «…@c.us»; у Telegram ещё
+// «@username» и «<id>@tg» из входящего вебхука. Текст — 1–20 000 символов (предел Telegram меньше —
+// ошибка message_too_long). Без оплаты — тестовый режим.
 func (c *Client) SendMessage(ctx context.Context, to, text string) (SendMessageResponse, error) {
 	var out SendMessageResponse
 	if strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > MaxMessageLen {
@@ -333,7 +373,7 @@ func (c *Client) once(ctx context.Context, method, name string, body, out any) e
 			msg = "HTTP " + strconv.Itoa(resp.StatusCode)
 		}
 		return &Error{Status: resp.StatusCode, Code: code, Message: c.redact(msg),
-			RetryAfter: ParseRetryAfter(e.RetryAfter, resp.Header.Get("Retry-After"), time.Now()), Recipients: e.Recipients}
+			RetryAfter: parseRetryAfter(e.RetryAfter, resp.Header.Get("Retry-After"), time.Now()), Recipients: e.Recipients}
 	}
 	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' || json.Unmarshal(raw, out) != nil {
 		return &Error{Status: resp.StatusCode, Code: CodeInvalidResponse, Message: name + ": response is not a JSON object"}
@@ -346,9 +386,9 @@ func (c *Client) redact(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, t, "***"), url.PathEscape(t), "***")
 }
 
-// ParseRetryAfter — секунды до повтора: поле retryAfter тела (fromBody), иначе заголовок Retry-After (секунды или
+// parseRetryAfter — секунды до повтора: поле retryAfter тела (fromBody), иначе заголовок Retry-After (секунды или
 // HTTP-дата). Нет — 0.
-func ParseRetryAfter(fromBody *float64, header string, now time.Time) int {
+func parseRetryAfter(fromBody *float64, header string, now time.Time) int {
 	if fromBody != nil && *fromBody >= 0 {
 		return int(math.Ceil(*fromBody))
 	}

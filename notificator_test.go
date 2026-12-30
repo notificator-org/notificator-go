@@ -351,8 +351,8 @@ func TestTestModeErrors(t *testing.T) {
 		{nil, "завтра", 0},
 		{nil, "", 0},
 	} {
-		if got := ParseRetryAfter(c.body, c.header, now); got != c.want {
-			t.Errorf("ParseRetryAfter(%v, %q) = %d, ожидали %d", c.body, c.header, got, c.want)
+		if got := parseRetryAfter(c.body, c.header, now); got != c.want {
+			t.Errorf("parseRetryAfter(%v, %q) = %d, ожидали %d", c.body, c.header, got, c.want)
 		}
 	}
 }
